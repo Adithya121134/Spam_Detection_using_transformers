@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail Inspector – spam detection for email</title>
+<meta name="description" content="Paste an email and a fine-tuned DistilBERT model tells you whether it is spam.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📮</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#14213d; --steel:#5c6b82; --mist:#eef2f7; --paper:#ffffff; --line:#d5dce6;
+  --spam:#c8283a; --clean:#177e72;
+  --display:"Bricolage Grotesque","Trebuchet MS",system-ui,sans-serif;
+  --body:"Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--mist);color:var(--ink);font:400 1.0625rem/1.55 var(--body)}
+.wrap{max-width:1080px;margin:0 auto;padding:clamp(1.25rem,4vw,3rem)}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap;
+  border-bottom:2px solid var(--ink);padding-bottom:.9rem;margin-bottom:2rem}
+.brand{font:700 1.5rem/1 var(--display);letter-spacing:-.01em}
+.tag{color:var(--steel);font-size:.95rem}
+h1{font:700 clamp(2rem,5vw,3.25rem)/1.05 var(--display);letter-spacing:-.02em;margin:0 0 .6rem;max-width:18ch}
+.lede{color:var(--steel);max-width:52ch;margin:0 0 2rem}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:1.5rem;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:1.25rem}
+label{display:block;font-weight:600;font-size:.95rem;margin-bottom:.35rem}
+input,textarea{width:100%;font:inherit;color:inherit;background:var(--mist);border:1px solid var(--line);
+  border-radius:4px;padding:.65rem .75rem}
+textarea{min-height:240px;resize:vertical}
+input:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px solid #3b6fd4;outline-offset:2px}
+.field+.field{margin-top:1rem}
+.meta{display:flex;justify-content:space-between;color:var(--steel);font-size:.875rem;margin-top:.3rem}
+.actions{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;margin-top:1.1rem}
+button{font:600 1rem var(--body);cursor:pointer;border-radius:4px;padding:.7rem 1.25rem;border:1px solid var(--ink)}
+.primary{background:var(--ink);color:#fff}
+.primary:hover{background:#0d1730}
+.primary[disabled]{opacity:.6;cursor:progress}
+.ghost{background:transparent;color:var(--ink)}
+.ghost:hover{background:var(--mist)}
+.samples{margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.95rem;color:var(--steel)}
+.samples button{padding:.35rem .7rem;font-size:.9rem;margin:.35rem .35rem 0 0}
+
+/* verdict panel: the one memorable element is the postmark stamp */
+.verdict{text-align:center;padding:2rem 1.25rem;min-height:420px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.25rem}
+.stamp{width:210px;height:210px;border-radius:50%;display:grid;place-items:center;
+  border:6px double var(--steel);color:var(--steel);transform:rotate(-9deg);
+  font:700 1.9rem/1.1 var(--display);text-align:center;padding:1rem;opacity:.55;
+  border-style:dashed}
+.stamp small{display:block;font:600 .85rem var(--body);margin-top:.25rem}
+.stamp.spam{color:var(--spam);border:6px double var(--spam);opacity:1;animation:thud .35s cubic-bezier(.2,1.6,.4,1)}
+.stamp.ham{color:var(--clean);border:6px double var(--clean);opacity:1;animation:thud .35s cubic-bezier(.2,1.6,.4,1)}
+@keyframes thud{from{transform:rotate(-9deg) scale(1.6);opacity:0}to{transform:rotate(-9deg) scale(1);opacity:1}}
+.meter{width:100%;max-width:300px}
+.bar{height:10px;border-radius:5px;background:var(--mist);overflow:hidden;border:1px solid var(--line)}
+.bar i{display:block;height:100%;width:0;background:var(--steel);transition:width .5s ease}
+.stamp.spam~.meter .bar i{background:var(--spam)}
+.stamp.ham~.meter .bar i{background:var(--clean)}
+.readout{display:flex;justify-content:space-between;font-size:.95rem;margin-top:.4rem;color:var(--steel)}
+.note{font-size:.9rem;color:var(--steel);max-width:34ch;margin:0}
+.error{color:var(--spam);font-weight:600}
+footer{margin-top:2.5rem;color:var(--steel);font-size:.9rem;border-top:1px solid var(--line);padding-top:1rem}
+@media(prefers-reduced-motion:reduce){.stamp.spam,.stamp.ham{animation:none}.bar i{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="brand">Mail Inspector</span>
+    <span class="tag">DistilBERT spam classifier</span>
+  </header>
+
+  <h1>Is this email safe to open?</h1>
+  <p class="lede">Paste the subject and body below. The model reads the whole message and returns a verdict with its confidence. Nothing is stored.</p>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="in-h">
+      <h2 id="in-h" style="position:absolute;left:-9999px">Email input</h2>
+      <div class="field">
+        <label for="subject">Subject</label>
+        <input id="subject" type="text" maxlength="300" placeholder="Meeting moved to 3 PM">
+      </div>
+      <div class="field">
+        <label for="body">Email body</label>
+        <textarea id="body" maxlength="20000" placeholder="Paste the email text here"></textarea>
+        <div class="meta"><span>Ctrl + Enter to check</span><span id="count">0 / 20000</span></div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="go">Check email</button>
+        <button class="ghost" id="clear" type="button">Clear</button>
+      </div>
+      <div class="samples">Try an example:
+        <button class="ghost" data-s="0" type="button">Work update</button>
+        <button class="ghost" data-s="1" type="button">Prize offer</button>
+        <button class="ghost" data-s="2" type="button">Account warning</button>
+      </div>
+    </section>
+
+    <section class="panel verdict" aria-live="polite" aria-labelledby="out-h">
+      <h2 id="out-h" style="position:absolute;left:-9999px">Verdict</h2>
+      <div class="stamp" id="stamp">Awaiting<br>mail</div>
+      <div class="meter">
+        <div class="bar"><i id="fill"></i></div>
+        <div class="readout"><span>Spam probability</span><strong id="pct">–</strong></div>
+      </div>
+      <p class="note" id="note">Results appear here after you check an email.</p>
+    </section>
+  </div>
+
+  <footer>Predictions are statistical. Treat a high spam score as a reason to look closer, and never click links in messages you do not trust.</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const SAMPLES = [
+  ["Meeting moved", "Hi team, the project sync is now at 3 PM in room B. Please bring the Q3 report and send me any blockers before then. Thanks, Priya"],
+  ["You are a winner!!!", "Congratulations! You have been selected to receive a $1000 gift card. Click http://bit.ly/claim-now to claim your prize before it expires. Act now!"],
+  ["Urgent: account suspended", "Dear customer, your bank account has been suspended. Verify your password immediately to avoid permanent closure by following the secure link below."]
+];
+
+$("body").addEventListener("input", e => $("count").textContent = e.target.value.length + " / 20000");
+document.querySelectorAll("[data-s]").forEach(b => b.onclick = () => {
+  const [s, t] = SAMPLES[b.dataset.s]; $("subject").value = s; $("body").value = t;
+  $("body").dispatchEvent(new Event("input"));
+});
+$("clear").onclick = () => { $("subject").value = ""; $("body").value = ""; $("body").dispatchEvent(new Event("input")); reset(); };
+$("go").onclick = check;
+document.addEventListener("keydown", e => { if (e.ctrlKey && e.key === "Enter") check(); });
+
+function reset() {
+  $("stamp").className = "stamp"; $("stamp").innerHTML = "Awaiting<br>mail";
+  $("fill").style.width = "0"; $("pct").textContent = "–";
+  $("note").className = "note"; $("note").textContent = "Results appear here after you check an email.";
+}
+
+async function check() {
+  const body = $("body").value.trim();
+  if (!body) { $("note").className = "note error"; $("note").textContent = "Paste an email body to check."; return; }
+  const btn = $("go"); btn.disabled = true; btn.textContent = "Checking…";
+  try {
+    const res = await fetch("/api/predict", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({subject: $("subject").value.trim() || null, body})
+    });
+    if (!res.ok) throw new Error((await res.json()).detail || "Request failed (" + res.status + ")");
+    show(await res.json());
+  } catch (err) {
+    $("stamp").className = "stamp"; $("stamp").innerHTML = "No<br>result";
+    $("note").className = "note error";
+    $("note").textContent = "Could not check this email: " + err.message + ". Make sure the server is running and try again.";
+  } finally { btn.disabled = false; btn.textContent = "Check email"; }
+}
+
+function show(r) {
+  const spam = r.label === "spam", p = r.spam_probability;
+  const s = $("stamp"); s.className = "stamp"; void s.offsetWidth;           // restart the animation
+  s.className = "stamp " + (spam ? "spam" : "ham");
+  s.innerHTML = (spam ? "Spam" : "Clean") + "<small>" + (spam ? p : 1 - p).toLocaleString(undefined, {style:"percent", maximumFractionDigits:1}) + " sure</small>";
+  $("fill").style.width = (p * 100).toFixed(1) + "%";
+  $("pct").textContent = (p * 100).toFixed(1) + "%";
+  $("note").className = "note";
+  $("note").textContent = (spam ? "This looks like spam. Avoid links and attachments. " : "This looks like a legitimate email. ") + "Checked in " + r.latency_ms + " ms.";
+}
+</script>
+</body>
+</html>
